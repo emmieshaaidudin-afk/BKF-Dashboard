@@ -79,6 +79,29 @@ button, input, select { font: inherit; color: inherit; }
 .main { padding: 16px 0 40px; min-width: 0; }
 .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px 18px; margin-bottom: 14px; }
 .top h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; }
+.title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+#greet { display: inline-block; cursor: pointer; user-select: none; color: transparent; -webkit-text-fill-color: transparent; background: linear-gradient(100deg, #b3262c 0%, #b3262c 36%, #ffc2bb 50%, #b3262c 64%, #b3262c 100%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 0 2px rgba(255,255,255,.9)) drop-shadow(0 0 12px rgba(229,72,77,.6)) drop-shadow(0 0 22px rgba(229,72,77,.3)); animation: title-shine 3.2s linear infinite; }
+#greet:hover, #greet.pulsing { animation: title-shine 3.2s linear infinite, pulse 2.4s ease-in-out infinite; }
+@keyframes title-shine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+#greet:focus-visible { outline: 2px solid var(--red-deep); outline-offset: 4px; border-radius: 8px; }
+#greet { white-space: nowrap; }
+#upd { white-space: normal; }
+@keyframes pulse {
+  0%, 100% { filter: drop-shadow(0 0 2px rgba(255,255,255,.9)) drop-shadow(0 0 12px rgba(229,72,77,.6)) drop-shadow(0 0 22px rgba(229,72,77,.3)); }
+  50% { filter: drop-shadow(0 0 3px rgba(255,255,255,1)) drop-shadow(0 0 18px rgba(229,72,77,.85)) drop-shadow(0 0 36px rgba(229,72,77,.5)); }
+}
+#upd { font-size: 12px; color: var(--ink2); }
+/* Cat sticker shown for 3 seconds when the title is clicked */
+.sticker { position: fixed; z-index: 60; width: 150px; height: 150px; pointer-events: none; left: 50%; top: 40%; transform: translate(-50%, -50%); animation: pop3 3s ease forwards; filter: drop-shadow(0 10px 18px rgba(0,0,0,.25)); }
+.sticker svg { width: 100%; height: 100%; display: block; }
+@keyframes pop3 {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.2) rotate(-12deg); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.08) rotate(4deg); }
+  20% { transform: translate(-50%, -50%) scale(1) rotate(0); }
+  85% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(.85) rotate(6deg); }
+}
+@media (prefers-reduced-motion: reduce) { #greet, #greet:hover, #greet.pulsing { animation: none; } .sticker { animation-duration: 3s; } }
 .top p { margin: 4px 0 0; color: var(--ink2); }
 .notice { background: var(--glass-strong); border: 1px solid var(--glass-line); border-left: 4px solid #f5a524; border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; }
 .view[hidden] { display: none; }
@@ -291,7 +314,7 @@ input, select {
   <main class="main">
     <div class="top">
       <div>
-        <h1 id="greet">Hello</h1>
+        <div class="title-row"><h1 id="greet" role="button" tabindex="0" aria-label="BKF Dashboard">BKF Dashboard</h1><span id="upd"></span></div>
         <p id="sub"></p>
       </div>
     </div>
@@ -812,33 +835,30 @@ input, select {
   }
 
   // Reports: reading .xlsx files
-  function detectHeaders(rows) {
-    var best = 0, bestScore = -1;
-    for (var r = 0; r < Math.min(rows.length, 30); r++) {
-      var score = 0;
-      (rows[r] || []).forEach(function (c) {
-        var n = norm(c);
-        if (n && FIELDS.some(function (f) { return f.norms.indexOf(n) >= 0; })) score++;
-      });
-      if (score > bestScore) { bestScore = score; best = r; }
-    }
-    var headerRow = bestScore >= 2 ? best : 0;
-    var hdr = rows[headerRow] || [];
-    var top = headerRow > 0 ? (rows[headerRow - 1] || []) : [];
+  // Scores a row as a header: how many of its cells name a known field.
+  function headerAt(rows, r) {
+    var score = 0;
+    (rows[r] || []).forEach(function (c) {
+      var n = norm(c);
+      if (n && FIELDS.some(function (f) { return f.norms.indexOf(n) >= 0; })) score++;
+    });
+    return score;
+  }
+  // Maps each field to a column using the header row, the group label above it and the sub-header below it.
+  function mapHeader(rows, r) {
+    var hdr = rows[r] || [], top = r > 0 ? (rows[r - 1] || []) : [], below = rows[r + 1] || [];
     var filled = [], cur = "";
     for (var c = 0; c < hdr.length; c++) {
       var t = String(top[c] == null ? "" : top[c]).trim();
       if (t) cur = t;
       filled[c] = cur;
     }
-    var below = rows[headerRow + 1] || [];
     var labels = [], combos = [];
     for (var c2 = 0; c2 < hdr.length; c2++) {
       var bottom = String(hdr[c2] == null ? "" : hdr[c2]).trim();
       var sub = String(below[c2] == null ? "" : below[c2]).trim();
       var up = filled[c2] || "";
       labels[c2] = [up, bottom, sub].filter(function (x) { return x; }).join(" ");
-      // Candidate keys: the header alone, then with the group above and/or the sub-header below.
       combos[c2] = [norm(bottom), norm(up + bottom), norm(bottom + sub), norm(up + bottom + sub)];
     }
     var fieldMap = {};
@@ -849,18 +869,41 @@ input, select {
       }
       fieldMap[f.key] = idx;
     });
-    return { headerRow: headerRow, labels: labels, fieldMap: fieldMap };
+    return { row: r, labels: labels, fieldMap: fieldMap };
   }
+  // Finds the main header and every repeated header (one per printed page or block) in a sheet.
+  function detectHeaders(rows) {
+    var best = -1, bestScore = 0;
+    var limit = Math.min(rows.length, 200);
+    for (var r = 0; r < limit; r++) {
+      var s = headerAt(rows, r);
+      if (s > bestScore) { bestScore = s; best = r; }
+    }
+    if (bestScore < 2) return { found: false };
+    var first = mapHeader(rows, best), blocks = [];
+    for (var r2 = 0; r2 < rows.length; r2++) {
+      if (headerAt(rows, r2) >= 2) blocks.push(r2 === best ? first : mapHeader(rows, r2));
+    }
+    return { found: true, headerRow: best, labels: first.labels, fieldMap: first.fieldMap, blocks: blocks };
+  }
+  // Builds the records of one sheet. Each row uses the column map of the header block above it.
   function recordsOf(rep) {
     var out = [];
-    for (var r = rep.headerRow + 1; r < rep.rows.length; r++) {
-      var row = rep.rows[r] || [];
+    var blocks = rep.blocks && rep.blocks.length ? rep.blocks : [{ row: rep.headerRow, fieldMap: rep.fieldMap }];
+    var bi = -1;
+    for (var r = 0; r < rep.rows.length; r++) {
+      if (bi + 1 < blocks.length && blocks[bi + 1].row === r) { bi++; continue; }
+      if (bi < 0) continue;
+      var row = rep.rows[r] || [], map = blocks[bi].fieldMap;
       var rec = { _file: rep.name, _rep: rep.id, _row: r + 1 };
       FIELDS.forEach(function (f) {
-        var c = rep.fieldMap[f.key];
+        var c = map[f.key];
         rec[f.key] = c != null && c >= 0 ? String(row[c] == null ? "" : row[c]).trim() : "";
       });
-      // A real record names a product, process, machine or incident. This skips blank rows and sub-header rows.
+      rec._cells = row.map(function (c) { return String(c == null ? "" : c).trim(); });
+      // Every cell of the row is searchable, so lot numbers, owners and other columns also match.
+      rec._all = rec._cells.join(" ").toLowerCase();
+      // A real record names a product, process, machine or incident. This skips blank rows.
       if (rec.product || rec.process || rec.machine || rec.incident) out.push(rec);
     }
     return out;
@@ -870,18 +913,31 @@ input, select {
     reports.forEach(function (rep) { out = out.concat(recordsOf(rep)); });
     return out;
   }
+  // Ranks records: a cell starting with the first word first, then a word starting with it, then any match.
   function matchRecords(q) {
     var terms = q.toLowerCase().split(/\s+/).filter(function (t) { return t; });
     if (!terms.length) return [];
     var scored = [];
     allRecords().forEach(function (r) {
-      var hay = [r.product, r.process, r.machine, r.incident, r.status, r.remarks].join(" ").toLowerCase();
-      if (terms.every(function (t) { return hay.indexOf(t) >= 0; })) {
-        scored.push({ r: r, s: r.product.toLowerCase().indexOf(terms[0]) === 0 ? 0 : 1 });
-      }
+      if (!terms.every(function (t) { return r._all.indexOf(t) >= 0; })) return;
+      var lower = r._cells.map(function (c) { return c.toLowerCase(); });
+      var s = 2;
+      if (lower.some(function (c) { return c.indexOf(terms[0]) === 0; })) s = 0;
+      else if (lower.some(function (c) { return c.split(/[\s,;|\/-]+/).some(function (w) { return w.indexOf(terms[0]) === 0; }); })) s = 1;
+      scored.push({ r: r, s: s, t: terms[0] });
     });
     scored.sort(function (a, b) { return a.s - b.s; });
-    return scored.map(function (x) { return x.r; });
+    return scored.map(function (x) { return { rec: x.r, term: x.t }; });
+  }
+  // The cell that matched the search, shown as the suggestion's headline (e.g. the lot number).
+  function matchedValue(r, term) {
+    var cells = r._cells.filter(function (c) { return c; });
+    // Prefer the longest cell that starts with the term (a lot number beats a week label such as W49).
+    var pick = function (test) {
+      return cells.filter(test).sort(function (x, y) { return y.length - x.length; })[0];
+    };
+    return pick(function (c) { return c.toLowerCase().indexOf(term) === 0; }) ||
+      pick(function (c) { return c.toLowerCase().indexOf(term) >= 0; }) || r.product || "Record";
   }
   function renderSugg() {
     var q = el("q").value.trim();
@@ -895,19 +951,21 @@ input, select {
       return;
     }
     var all = matchRecords(q);
-    suggList = all.slice(0, 8);
+    var shown = all.slice(0, 20);
+    suggList = shown.map(function (m) { return m.rec; });
     if (!suggList.length) {
       box.innerHTML = '<div class="sugg-empty">No matches for "' + esc(q) + '".</div>';
       box.hidden = false;
       return;
     }
     box.innerHTML = '<div class="sugg-count">' + all.length + " match" + (all.length === 1 ? "" : "es") +
-      (all.length > suggList.length ? " · showing 8" : "") + "</div>" +
-      suggList.map(function (r, i) {
+      (all.length > suggList.length ? " · showing 20" : "") + "</div>" +
+      shown.map(function (m, i) {
+        var r = m.rec;
+        var related = [r.product, r.process, r.machine, r.incident || r.status].filter(function (x) { return x; }).join(" · ");
         return '<div class="sugg-item" role="option" id="s' + i + '" data-i="' + i + '" aria-selected="' + (i === activeSugg) + '">' +
-          '<div class="sugg-t">' + esc(r.product || "No product") + (r.process ? "<span>" + esc(r.process) + "</span>" : "") + "</div>" +
-          '<div class="sugg-s">' + esc([r.machine, r.incident, r.status].filter(function (x) { return x; }).join(" · ")) + "</div>" +
-          '<div class="sugg-f">' + esc(r._file) + "</div></div>";
+          '<div class="sugg-t">' + esc(matchedValue(r, m.term)) + "</div>" +
+          '<div class="sugg-s">' + esc(related || "No details") + "</div></div>";
       }).join("");
     box.hidden = false;
   }
@@ -932,14 +990,31 @@ input, select {
     if (typeof XLSX === "undefined") return "The spreadsheet reader did not load. Check your internet connection and reload.";
     try {
       var wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
-      var sheet = wb.SheetNames[0];
-      var rows = XLSX.utils.sheet_to_json(wb.Sheets[sheet], { header: 1, defval: "", raw: false, blankrows: false });
-      rows = rows.map(function (r) { return r.map(function (c) { return c == null ? "" : String(c); }); });
-      var det = detectHeaders(rows);
-      var rep = { id: newId(), name: file.name, sheet: sheet, uploadedAt: Date.now(), rows: rows, headerRow: det.headerRow, labels: det.labels, fieldMap: det.fieldMap };
-      if (!persist(REP_KEY, function (list) { list.push(rep); })) return "Could not save " + file.name + ".";
-      var missing = FIELDS.filter(function (f) { return rep.fieldMap[f.key] < 0; }).length;
-      return "Added " + recordsOf(rep).length + " records from " + file.name + (missing ? " (" + missing + " field(s) not found: see Column matching)" : "") + ".";
+      // Read every sheet. Each sheet that has a header row (PRODUCT, PROCESS, ...) becomes a report.
+      var added = [], skipped = [], total = 0;
+      for (var s = 0; s < wb.SheetNames.length; s++) {
+        var sheet = wb.SheetNames[s];
+        var rows = XLSX.utils.sheet_to_json(wb.Sheets[sheet], { header: 1, defval: "", raw: false, blankrows: false });
+        // Keep only rows that contain something, and trim empty cells at the end, so large sheets stay small in storage.
+        rows = rows.map(function (r) { return r.map(function (c) { return c == null ? "" : String(c).trim(); }); })
+          .filter(function (r) { return r.some(function (c) { return c !== ""; }); })
+          .map(function (r) { var n = r.length; while (n > 0 && r[n - 1] === "") n--; return r.slice(0, n); });
+        var det = detectHeaders(rows);
+        if (!det.found) { skipped.push(sheet); continue; }
+        var rep = { id: newId(), name: wb.SheetNames.length > 1 ? file.name + " · " + sheet : file.name, sheet: sheet, uploadedAt: Date.now(), rows: rows, headerRow: det.headerRow, labels: det.labels, fieldMap: det.fieldMap, blocks: det.blocks };
+        var count = recordsOf(rep).length;
+        if (!persist(REP_KEY, function (list) { list.push(rep); })) return "Could not save " + file.name + ". The browser storage may be full.";
+        total += count;
+        var missing = FIELDS.filter(function (f) { return rep.fieldMap[f.key] < 0; }).length;
+        added.push(sheet + " (" + count + " records" + (missing ? ", " + missing + " field(s) not found" : "") + ")");
+      }
+      if (added.length && !total) {
+        return "Found the header row in " + file.name + " but no data rows under it. Check that the data is below the header.";
+      }
+      if (!added.length) {
+        return "No header row found in " + file.name + " (looked for PRODUCT, PROCESS, MACHINE and similar). Sheets checked: " + wb.SheetNames.join(", ") + ".";
+      }
+      return "Added " + total + " records from " + file.name + ": " + added.join("; ") + (skipped.length ? ". Skipped sheets without a header: " + skipped.join(", ") : "") + ".";
     } catch (err) {
       return "Could not read " + file.name + ". Check that it is a valid .xlsx file.";
     }
@@ -981,7 +1056,10 @@ input, select {
   // Render everything
   function render() {
     today = startOfDay(new Date());
-    el("greet").textContent = greeting() + ".";
+    el("greet").textContent = "BKF Dashboard";
+    var stamps = reports.map(function (r) { return r.uploadedAt || 0; });
+    var last = stamps.length ? Math.max.apply(null, stamps) : 0;
+    el("upd").textContent = last ? "Last upload " + new Date(last).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
     el("sub").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     var acts = docsOf("activity"), lots = docsOf("lot");
     renderDash(acts, lots);
@@ -1012,6 +1090,30 @@ input, select {
   }
 
   // Events
+  // Click the title for a random cat sticker that disappears after 3 seconds.
+  var CATS = [
+    // Sleeping cat
+    '<svg viewBox="0 0 160 160" aria-hidden="true"><ellipse cx="80" cy="128" rx="58" ry="20" fill="#2b2326"/><path d="M40 118 C30 90 44 66 80 66 C116 66 130 90 120 118 Z" fill="#3a3033"/><path d="M50 52 L56 24 L72 44 Z M110 52 L104 24 L88 44 Z" fill="#3a3033"/><path d="M60 52 Q80 42 100 52 Q96 70 80 70 Q64 70 60 52 Z" fill="#3a3033"/><path d="M62 56 Q66 60 70 56 M90 56 Q94 60 98 56" stroke="#ffd166" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M116 112 Q148 104 140 80" stroke="#3a3033" stroke-width="9" fill="none" stroke-linecap="round"/><circle cx="80" cy="98" r="3" fill="#e5484d"/></svg>',
+    // Waving cat
+    '<svg viewBox="0 0 160 160" aria-hidden="true"><ellipse cx="80" cy="140" rx="42" ry="10" fill="#2b2326" opacity=".35"/><path d="M52 138 C44 100 56 70 80 70 C104 70 116 100 108 138 Z" fill="#f2a65a"/><circle cx="80" cy="56" r="28" fill="#f2a65a"/><path d="M56 40 L60 14 L76 32 Z M104 40 L100 14 L84 32 Z" fill="#f2a65a"/><circle cx="70" cy="54" r="4" fill="#2b2326"/><circle cx="90" cy="54" r="4" fill="#2b2326"/><path d="M76 64 L80 68 L84 64 Z" fill="#e5484d"/><path d="M68 72 Q80 80 92 72" stroke="#2b2326" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M110 92 Q140 60 128 30" stroke="#f2a65a" stroke-width="12" fill="none" stroke-linecap="round"/></svg>',
+    // Cat with heart
+    '<svg viewBox="0 0 160 160" aria-hidden="true"><path d="M42 136 C34 104 48 76 80 76 C112 76 126 104 118 136 Z" fill="#8d99ae"/><circle cx="80" cy="60" r="28" fill="#8d99ae"/><path d="M54 44 L58 16 L76 36 Z M106 44 L102 16 L84 36 Z" fill="#8d99ae"/><path d="M62 58 Q66 52 70 58 Q74 52 78 58 Q74 64 70 68 Q66 64 62 58 Z" fill="#2b2326"/><path d="M82 58 Q86 52 90 58 Q94 52 98 58 Q94 64 90 68 Q86 64 82 58 Z" fill="#2b2326"/><path d="M76 72 L80 76 L84 72 Z" fill="#e5484d"/><path d="M128 40 C122 30 110 34 114 46 C116 52 128 58 128 58 C128 58 140 52 142 46 C146 34 134 30 128 40 Z" fill="#e5484d"/></svg>'
+  ];
+  var pulseT = 0;
+  function showCat() {
+    var g = el("greet");
+    g.classList.add("pulsing");
+    clearTimeout(pulseT);
+    pulseT = setTimeout(function () { g.classList.remove("pulsing"); }, 3000);
+    var wrap = document.createElement("div");
+    wrap.className = "sticker";
+    wrap.innerHTML = CATS[Math.floor(Math.random() * CATS.length)];
+    document.body.appendChild(wrap);
+    setTimeout(function () { wrap.remove(); }, 3000);
+  }
+  el("greet").addEventListener("click", showCat);
+  el("greet").addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showCat(); } });
+
   document.addEventListener("click", function (e) {
     var t = e.target;
     if (!t.closest) return;
@@ -1068,6 +1170,7 @@ input, select {
         var rep = list.filter(function (x) { return x.id === repId; })[0];
         if (!rep) return false;
         rep.fieldMap[key] = idx;
+        (rep.blocks || []).forEach(function (b) { b.fieldMap[key] = idx; });
       });
       return;
     }
